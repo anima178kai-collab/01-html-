@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>日常的な緊急事態 - Text Adventure</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: rgba(15, 20, 26, 0.58);
+      --panel-strong: rgba(15, 20, 26, 0.82);
+      --text: #f0f6fc;
+      --muted: #c2d1e0;
+      --accent: #79c0ff;
+      --border: rgba(159, 176, 194, 0.28);
+      --danger: #ff7b72;
+      --ok: #56d364;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      position: relative;
+      overflow-x: hidden;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      line-height: 1.75;
+    }
+
+    /* 画面全体に広がる背景レイヤー */
+    .bg-layer {
+      position: fixed;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.5s ease;
+      z-index: 0;
+      filter: contrast(1.06) saturate(0.95);
+    }
+    .bg-layer.active { opacity: 0.92; }
+
+    /* 画面全体のうっすら暗幕 */
+    .bg-vignette {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(
+        circle at 50% 35%,
+        rgba(11, 15, 20, 0.08),
+        rgba(11, 15, 20, 0.58) 100%
+      );
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* 限界値3以下で滲む前兆（茶色・泥色寄り） */
+    .danger-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+      background: radial-gradient(
+        circle at 50% 50%,
+        rgba(0, 0, 0, 0) 55%,
+        rgba(92, 58, 26, 0.42) 100%
+      );
+      transition: opacity 0.6s ease;
+    }
+    body.is-danger .danger-vignette { opacity: 1; }
+
+    /* BAD END用の暗転・茶色セピア演出 */
+    .bad-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 3;
+      background: radial-gradient(
+        circle at 50% 45%,
+        rgba(0, 0, 0, 0.42),
+        rgba(78, 48, 22, 0.72) 74%,
+        rgba(22, 13, 6, 0.96) 100%
+      );
+      transition: opacity 0.9s ease;
+    }
+    body.is-bad-end .bad-overlay {
+      opacity: 1;
+      animation: badPulse 3.2s ease-in-out infinite;
+    }
+    body.is-bad-end .danger-vignette { opacity: 0; }
+    body.is-bad-end .game {
+      border-color: rgba(168, 122, 74, 0.55);
+      box-shadow: 0 0 48px rgba(72, 42, 16, 0.48);
+    }
+    @keyframes badPulse {
+      0%, 100% { filter: brightness(0.92); }
+      50% { filter: brightness(1.08); }
+    }
+
+    /* 広めのゲーム枠 */
+    .game {
+      position: relative;
+      z-index: 4;
+      width: min(1060px, 100%);
+      min-height: min(82dvh, 720px);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      background: rgba(15, 20, 26, 0.22);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(2px);
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+    h1 { font-size: 1.15rem; margin: 0; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+    .status {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+    .status .warn { color: var(--danger); font-weight: 700; }
+
+    .stage-spacer {
+      flex: 1 1 auto;
+      min-height: 18dvh;
+    }
+
+    .hud-bottom {
+      display: grid;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 14px;
+      background: var(--panel-strong);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+    }
+
+    .log {
+      min-height: 92px;
+      max-height: 26dvh;
+      overflow-y: auto;
+      padding-right: 6px;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    }
+    .entry .choice-echo {
+      color: var(--accent);
+      font-size: 0.88rem;
+      margin-bottom: 4px;
+    }
+
+    .choices { display: grid; gap: 9px; }
+    button {
+      background: rgba(28, 40, 54, 0.88);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      text-align: left;
+      font-size: 0.98rem;
+      cursor: pointer;
+      transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    button:hover {
+      border-color: var(--accent);
+      background: rgba(41, 61, 84, 0.96);
+    }
+    button:active { transform: scale(0.99); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    .controls button {
+      text-align: center;
+      font-size: 0.85rem;
+      padding: 7px 12px;
+      color: var(--muted);
+      background: rgba(15, 20, 26, 0.72);
+    }
+    .controls button.active {
+      color: var(--text);
+      border-color: var(--ok);
+    }
+    .toast {
+      font-size: 0.85rem;
+      color: var(--ok);
+      margin-left: auto;
+      align-self: center;
+    }
+
+    /* タイトル画面オーバーレイ */
+    .title-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(
+        circle at 50% 45%,
+        rgba(11, 15, 20, 0.36),
+        rgba(11, 15, 20, 0.84) 100%
+      );
+      backdrop-filter: blur(4px);
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+    .title-screen.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .title-card {
+      width: min(520px, 100%);
+      display: grid;
+      gap: 16px;
+      padding: 28px 24px;
+      border-radius: 18px;
+      background: rgba(15, 20, 26, 0.86);
+      border: 1px solid var(--border);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+      text-align: center;
+    }
+    .title-kicker {
+      font-size: 0.82rem;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+    }
+    .title-heading {
+      margin: 0;
+      font-size: clamp(1.6rem, 4vw, 2.2rem);
+      letter-spacing: 0.04em;
+    }
+    .title-sub {
+      margin: 0;
+      font-size: 0.94rem;
+      color: var(--muted);
+    }
+    .title-actions {
+      display: grid;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .title-actions button {
+      text-align: center;
+      font-weight: 600;
+    }
+    .title-actions .primary-btn {
+      background: rgba(46, 86, 128, 0.92);
+      border-color: var(--accent);
+    }
+    .title-actions .primary-btn:hover {
+      background: rgba(63, 113, 166, 0.98);
+    }
+    .title-note {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 640px) {
+      body { padding: 10px; }
+      .game { padding: 12px; min-height: 94dvh; border-radius: 12px; }
+      .stage-spacer { min-height: 24dvh; }
+      .log { max-height: 22dvh; font-size: 0.95rem; }
+      .title-card { padding: 22px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="bgA" class="bg-layer" aria-hidden="true"></div>
+  <div id="bgB" class="bg-layer" aria-hidden="true"></div>
+  <div class="bg-vignette" aria-hidden="true"></div>
+  <div class="danger-vignette" aria-hidden="true"></div>
+  <div class="bad-overlay" aria-hidden="true"></div>
+
+  <section id="titleScreen" class="title-screen" aria-label="タイトル画面">
+    <div class="title-card">
+      <div class="title-kicker">COMMUTE SURVIVAL TEXT ADVENTURE</div>
+      <h2 class="title-heading">日常的な緊急事態</h2>
+      <p class="title-sub">電車から勤務先まで、自らの尊厳を守り抜けるか</p>
+      <div class="title-actions">
+        <button type="button" id="startGameBtn" class="primary-btn">ゲームスタート（BGM ON）</button>
+        <button type="button" id="continueGameBtn" hidden>コンティニュー</button>
+      </div>
+      <div class="title-note">音が出ない場合は画面下部の「BGM: ON/OFF」を切り替えてください。</div>
+    </div>
+  </section>
+
+  <main class="game">
+    <header>
+      <h1>個人的な緊急事態</h1>
+      <div class="status">
+        <span id="hp">限界値: 10</span>
+        <span id="inv">所持品: なし</span>
+      </div>
+    </header>
+
+    <div class="stage-spacer" aria-hidden="true"></div>
+
+    <div class="hud-bottom">
+      <section id="log" class="log" aria-live="polite"></section>
+      <section id="choices" class="choices"></section>
+
+      <div class="controls">
+        <button type="button" id="bgmBtn" class="active">BGM: ON</button>
+        <button type="button" id="seBtn" class="active">SE: ON</button>
+        <button type="button" id="saveBtn">セーブ</button>
+        <button type="button" id="loadBtn">ロード</button>
+        <button type="button" id="resetBtn">最初から</button>
+        <span id="toast" class="toast"></span>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const SAVE_KEY = "text_adv_unko_final_v10";
+    const IMG_DIR = "./assets/";
+    const AUDIO_DIR = "./audio/";
+
+    const AUDIO_PATHS = {
+      loopBgm: `${AUDIO_DIR}uncomoreru.mp3`,
+      badOnce: `${AUDIO_DIR}gameover.mp3`,
+      clearOnce: `${AUDIO_DIR}gameclear.mp3`,
+      happyOnce: `${AUDIO_DIR}happyend.mp3`
+    };
+
+    const SOUND = (() => {
+      let ctx = null;
+      let bgmTimer = null;
+      let bgmEnabled = true;
+      let seEnabled = true;
+      let step = 0;
+      let usingFallbackSynth = false;
+      let activeMode = "normal"; // "normal" | "bad" | "clear" | "happy"
+
+      const bgmAudio = new Audio(AUDIO_PATHS.loopBgm);
+      bgmAudio.loop = true;
+      bgmAudio.preload = "auto";
+      bgmAudio.volume = 0.55;
+
+      const jingleAudio = new Audio();
+      jingleAudio.loop = false;
+      jingleAudio.preload = "auto";
+      jingleAudio.volume = 0.65;
+
+      const FALLBACK_NOTES = {
+        normal: [110, 146.83, 123.47, 110],
+        bad:    [73.42, 69.3, 65.41, 55.0],
+        clear:  [261.63, 329.63, 392.0, 523.25],
+        happy:  [392.0, 493.88, 587.33, 783.99]
+      };
+
+      function ensureCtx() {
+        if (!ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          ctx = new AudioCtx();
+        }
+        if (ctx.state === "suspended") ctx.resume();
+        return ctx;
+      }
+
+      function playTone(freq, duration, type = "sine", vol = 0.06, delay = 0) {
+        const c = ensureCtx();
+        const now = c.currentTime + delay;
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(vol, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(c.destination);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      }
+
+      function stopFallbackSynth() {
+        clearInterval(bgmTimer);
+        bgmTimer = null;
+      }
+
+      function startFallbackLoop() {
+        usingFallbackSynth = true;
+        stopFallbackSynth();
+        if (!bgmEnabled) return;
+        ensureCtx();
+        const notes = FALLBACK_NOTES.normal;
+        const tick = () => {
+          if (!bgmEnabled || activeMode !== "normal" || !ctx || ctx.state !== "running") return;
+          const freq = notes[step % notes.length];
+          step++;
+          playTone(freq, 0.38, "triangle", 0.05, 0);
+        };
+        tick();
+        bgmTimer = setInterval(tick, 440);
+      }
+
+      function playFallbackOnce(kind) {
+        if (!bgmEnabled) return;
+        ensureCtx();
+        const notes = FALLBACK_NOTES[kind] || FALLBACK_NOTES.clear;
+        const type = kind === "bad" ? "sawtooth" : "sine";
+        notes.forEach((freq, i) => {
+          playTone(freq, 0.24, type, 0.055, i * 0.16);
+        });
+      }
+
+      function stopJingle() {
+        jingleAudio.pause();
+        jingleAudio.currentTime = 0;
+      }
+
+      function playLoopBgm() {
+        stopJingle();
+        stopFallbackSynth();
+        if (!bgmEnabled) return;
+        const p = bgmAudio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (bgmEnabled && activeMode === "normal") startFallbackLoop();
+          });
+        }
+      }
+
+      function playOnceJingle(src, kind) {
+        bgmAudio.pause();
+        stopFallbackSynth();
+        stopJingle();
+        if (!bgmEnabled) return;
+        jingleAudio.loop = false;
+        jingleAudio.src = src;
+        jingleAudio.currentTime = 0;
+        const p = jingleAudio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => playFallbackOnce(kind));
+        }
+      }
+
+      function playModeAudio(mode) {
+        if (mode === "normal") return playLoopBgm();
+        if (mode === "bad") return playOnceJingle(AUDIO_PATHS.badOnce, "bad");
+        if (mode === "happy") return playOnceJingle(AUDIO_PATHS.happyOnce, "happy");
+        return playOnceJingle(AUDIO_PATHS.clearOnce, "clear");
+      }
+
+      bgmAudio.addEventListener("error", () => {
+        if (bgmEnabled && activeMode === "normal") startFallbackLoop();
+      });
+
+      jingleAudio.addEventListener("error", () => {
+        if (bgmEnabled && activeMode !== "normal") playFallbackOnce(activeMode);
+      });
+
+      return {
+        unlockAndStart() {
+          if (!bgmEnabled) return;
+          if (activeMode === "normal") {
+            if (!usingFallbackSynth && bgmAudio.paused) {
+              playLoopBgm();
+            } else if (usingFallbackSynth) {
+              ensureCtx();
+            }
+          }
+        },
+        setSceneMusic(mode) {
+          const changed = activeMode !== mode;
+          activeMode = mode;
+          step = 0;
+
+          if (!bgmEnabled) return;
+
+          if (mode === "normal") {
+            if (changed || (!usingFallbackSynth && bgmAudio.paused)) {
+              playLoopBgm();
+            }
+          } else if (changed) {
+            playModeAudio(mode);
+          }
+        },
+        toggleBgm() {
+          bgmEnabled = !bgmEnabled;
+          if (bgmEnabled) {
+            playModeAudio(activeMode);
+          } else {
+            bgmAudio.pause();
+            stopJingle();
+            stopFallbackSynth();
+          }
+          return bgmEnabled;
+        },
+        toggleSe() {
+          seEnabled = !seEnabled;
+          return seEnabled;
+        },
+        se(kind) {
+          if (!seEnabled) return;
+          ensureCtx();
+          if (kind === "click") playTone(520, 0.07, "triangle", 0.05);
+          if (kind === "damage") {
+            playTone(190, 0.14, "sawtooth", 0.07, 0);
+            playTone(135, 0.18, "sawtooth", 0.07, 0.09);
+          }
+          if (kind === "item") {
+            playTone(587.33, 0.09, "sine", 0.06, 0);
+            playTone(880, 0.16, "sine", 0.06, 0.08);
+          }
+          if (kind === "bad") {
+            playTone(146.83, 0.25, "sawtooth", 0.08, 0);
+            playTone(110, 0.35, "sawtooth", 0.08, 0.18);
+          }
+          if (kind === "clear") {
+            playTone(523.25, 0.12, "triangle", 0.06, 0);
+            playTone(659.25, 0.12, "triangle", 0.06, 0.1);
+            playTone(783.99, 0.25, "triangle", 0.07, 0.2);
+          }
+        }
+      };
+    })();
+
+    const SCENES = {
+      start: {
+        bg: "01maiin.jpeg",
+        text: "通勤中、都内の満員電車内。腹の下あたりに差し迫る感覚。そうだ。君は今、人としての尊厳を損ないかけている。職場まではまだ遠い。次の駅で降りれば遅刻は確定するが尊厳は保たれる。",
+        choices: [
+          { label: "遅刻覚悟で次の駅で降りる", next: "mid_station", se: "damage", effect: (s) => { s.hp -= 2; s.route = "mid"; } },
+          { label: "心頭滅却し、会社の最寄り駅まで耐える", next: "train_hell", se: "damage", effect: (s) => { s.hp -= 4; s.route = "direct"; } }
+        ]
+      },
+      mid_station: {
+        bg: "02eki_home.jpeg",
+        text: "ドアが開いた瞬間、ホームへ転がり出た。急行通過待ちのアナウンスが響く。こちらも急行でトイレに向かうが、ウン悪く改札近くのは工事中だった。改札からは売店と駅の出口へ行ける。",
+        choices: [
+          { label: "売店で「ポケットティッシュ」を購入", next: "mid_kiosk", se: "item", effect: (s) => { s.hp -= 2; } },
+          { label: "駅の出口から近くの公園へ", next: "mid_park", se: "damage", effect: (s) => { s.hp -= 3; } }
+        ]
+      },
+      mid_kiosk: {
+        bg: "08kiosk.jpeg",
+        text: "会計待ちの列が長く感じる。ポケットティッシュは確保できたものの、レジ横の張り紙に「トイレ貸出なし」の文字。クソっ！！",
+        onEnter: (s) => {
+          if (!s.items.includes("ポケットティッシュ")) s.items.push("ポケットティッシュ");
+        },
+        choices: [
+          { label: "公園へダッシュ", next: "mid_park", se: "damage", effect: (s) => { s.hp -= 3; } },
+          { label: "やっぱり次の電車で最寄り駅へ向かう", next: "hq_arrival", se: "damage", effect: (s) => { s.hp -= 3; } }
+        ]
+      },
+      mid_park: {
+        bg: "04koen.jpeg",
+        text: "公園の公衆トイレは誰も使っていなかった。しかし和式、しかも紙がない。ティッシュは持っているだろうか？",
+        choices: [
+          { label: "ポケットティッシュで拭く", next: "end_mid_clear", se: "clear", reqItem: "ポケットティッシュ" },
+          { label: "仕方なく紙なしで座り込む", next: "mid_stall_trap", se: "damage", effect: (s) => { s.hp += 5; } }
+        ]
+      },
+      mid_stall_trap: {
+        bg: "04koen.jpeg",
+        text: "トイレでケツを拭けないまま時間だけが過ぎる。上司からスマホへメッセージ。「もう仕事始まるぞ。どこにいる？」",
+        choices: [
+          { label: "あきらめる", next: "end_bad_late", se: "bad" }
+        ]
+      },
+      train_hell: {
+        bg: "01maiin.jpeg",
+        text: "吊り革を握る手に汗が滲む。冷や汗が背中を伝う。ドアが開くたびに「ここで降りれば…」という悪魔の囁き。",
+        choices: [
+          { label: "腹筋に力を込め、呼吸を整える", next: "hq_arrival", se: "damage", effect: (s) => { s.hp -= 2; } },
+          { label: "すかしっぺで便意を誤魔化そうと、少し力んでみる", next: "hq_arrival", se: "damage", effect: (s) => { s.hp -= 6; } }
+        ]
+      },
+      hq_arrival: {
+        bg: "05office.jpeg",
+        text: "最寄り駅を飛び出し、オフィスビルへ到達。遅刻は免れたが、周りの視線が刺さる。",
+        choices: [
+          { label: "最寄駅のトイレへ引き返す", next: "end_hq_clear", se: "clear" },
+          { label: "ロビーを突破し、職場のトイレへ直行する", next: "hq_lobby", se: "damage", effect: (s) => { s.hp -= 1; } }
+        ]
+      },
+      hq_lobby: {
+        bg: "05office.jpeg",
+        text: "自動ドアを抜けた瞬間、上司と目が合う。「おはよう、ギリギリだね。ところでこの前の資料はどうした？」。まずい！このタイミングで！",
+        choices: [
+          { label: "上司に対応する", next: "boss_response", se: "damage", effect: (s) => { s.hp -= 2; } },
+          { label: "構わず笑顔で会釈してトイレへ向かう", next: "office_toilet_door", se: "damage", effect: (s) => { s.hp -= 1; } }
+        ]
+      },
+      boss_response: {
+        bg: "05office.jpeg",
+        text: "「夕方までに出します」と短く返した。上司は納得した様子だが、腹圧は限界に近づいている。",
+        choices: [
+          { label: "今度こそトイレの個室ドアへ向かう", next: "office_toilet_door", se: "click" }
+        ]
+      },
+      office_toilet_door: {
+        bg: "06toilet_door.jpeg",
+        text: "個室ドアの前に立つ。この場所こそが冷たい都会のオアシス。ついに報われる時が来たのだ。",
+        choices: [
+          { label: "ドアを開ける", next: "end_hq_risky", se: "clear" }
+        ]
+      },
+      end_mid_clear: {
+        bg: "04koen.jpeg",
+        text: "【NORMAL ENDING：賢者】遅刻は確定した。だがティッシュと冷静な判断力で尊厳は守り切った。",
+        ending: true,
+        clearEnd: true
+      },
+      end_hq_clear: {
+        bg: "06toilet_door.jpeg",
+        text: "【NORMAL ENDING：遅刻】最寄駅の空いているトイレに滑り込み、尊厳は守った。しかし、後に上司の叱責が控えている。",
+        ending: true,
+        clearEnd: true,
+        badEffect: true
+      },
+      end_hq_risky: {
+        bg: "06toilet_door.jpeg",
+        text: "【HAPPY ENDING：社会人の鏡】ギリギリセーフ。今日も社会は回っている。",
+        ending: true,
+        happyEnd: true
+      },
+      end_bad_late: {
+        bg: "07bad_end.jpeg",
+        badEffect: true,
+        text: "【BAD END：トイレの神様】君は公園のトイレに住み着くことになった。",
+        ending: true
+      },
+      bad_end: {
+        bg: "07bad_end.jpeg",
+        badEffect: true,
+        text: "【BAD END：ダム決壊】ようこそ。ここからが人生の本番だ",
+        ending: true
+      }
+    };
+
+    const initialState = () => ({
+      scene: "start",
+      hp: 10,
+      items: [],
+      route: null,
+      lastEcho: null
+    });
+
+    let state = initialState();
+    let currentBgUrl = "";
+    let activeBgSlot = "A";
+
+    const $bgA = document.getElementById("bgA");
+    const $bgB = document.getElementById("bgB");
+    const $log = document.getElementById("log");
+    const $choices = document.getElementById("choices");
+    const $hp = document.getElementById("hp");
+    const $inv = document.getElementById("inv");
+    const $toast = document.getElementById("toast");
+    const $bgmBtn = document.getElementById("bgmBtn");
+    const $seBtn = document.getElementById("seBtn");
+    const $titleScreen = document.getElementById("titleScreen");
+    const $startGameBtn = document.getElementById("startGameBtn");
+    const $continueGameBtn = document.getElementById("continueGameBtn");
+
+    function showToast(msg) {
+      $toast.textContent = msg;
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { $toast.textContent = ""; }, 2400);
+    }
+
+    function applyBackground(filename) {
+      if (!filename) return;
+      const url = `${IMG_DIR}${filename}`;
+      if (url === currentBgUrl) return;
+      currentBgUrl = url;
+
+      const nextEl = activeBgSlot === "A" ? $bgB : $bgA;
+      const prevEl = activeBgSlot === "A" ? $bgA : $bgB;
+      nextEl.style.backgroundImage = `url("${url}")`;
+      nextEl.classList.add("active");
+      prevEl.classList.remove("active");
+      activeBgSlot = activeBgSlot === "A" ? "B" : "A";
+    }
+
+    function syncSceneMusic() {
+      const scene = SCENES[state.scene];
+      if (state.scene === "bad_end" || state.scene === "end_bad_late") {
+        SOUND.setSceneMusic("bad");
+      } else if (scene?.clearEnd) {
+        SOUND.setSceneMusic("clear");
+      } else if (scene?.happyEnd) {
+        SOUND.setSceneMusic("happy");
+      } else if (scene?.badEffect) {
+        SOUND.setSceneMusic("bad");
+      } else if (scene?.ending) {
+        SOUND.setSceneMusic("clear");
+      } else {
+        SOUND.setSceneMusic("normal");
+      }
+    }
+
+    function closeGameWindow() {
+      window.open("", "_self");
+      window.close();
+      showToast("ブラウザの制限で閉じられない場合は、タブを閉じてください");
+    }
+
+    function enterScene(sceneId, echoLabel = null) {
+      const scene = SCENES[sceneId];
+      if (!scene) return;
+      state.scene = sceneId;
+      state.lastEcho = echoLabel;
+      if (scene.onEnter) scene.onEnter(state);
+      if (state.hp <= 0 && !scene.ending) {
+        state.scene = "bad_end";
+        SOUND.se("bad");
+      }
+      syncSceneMusic();
+      render();
+    }
+
+    function render() {
+      const scene = SCENES[state.scene];
+      if (scene && scene.bg) applyBackground(scene.bg);
+
+      const isBad = Boolean(scene && scene.badEffect);
+      document.body.classList.toggle("is-bad-end", isBad);
+      document.body.classList.toggle("is-danger", !isBad && state.hp <= 3);
+
+      $hp.textContent = `限界値: ${Math.max(0, state.hp)}`;
+      $hp.classList.toggle("warn", state.hp <= 3);
+      $inv.textContent = `所持品: ${state.items.length ? state.items.join("、") : "なし"}`;
+
+      const text = typeof scene.text === "function" ? scene.text(state) : scene.text;
+      $log.innerHTML = "";
+      const div = document.createElement("div");
+      div.className = "entry";
+      if (state.lastEcho) {
+        const echo = document.createElement("div");
+        echo.className = "choice-echo";
+        echo.textContent = `▶ ${state.lastEcho}`;
+        div.appendChild(echo);
+      }
+      const p = document.createElement("p");
+      p.style.margin = 0;
+      p.textContent = text;
+      div.appendChild(p);
+      $log.appendChild(div);
+      $log.scrollTop = 0;
+
+      $choices.innerHTML = "";
+      if (scene.ending) {
+        const exitBtn = document.createElement("button");
+        exitBtn.textContent = "ゲームを終える";
+        exitBtn.onclick = () => {
+          SOUND.se("click");
+          closeGameWindow();
+        };
+        $choices.appendChild(exitBtn);
+
+        const retryBtn = document.createElement("button");
+        retryBtn.textContent = "最初からやり直す";
+        retryBtn.onclick = () => {
+          SOUND.se("click");
+          startNewGame();
+        };
+        $choices.appendChild(retryBtn);
+        return;
+      }
+
+      for (const ch of scene.choices) {
+        if (ch.reqItem && !state.items.includes(ch.reqItem)) continue;
+        const btn = document.createElement("button");
+        btn.textContent = ch.label;
+        btn.onclick = () => {
+          SOUND.unlockAndStart();
+          if (ch.effect) ch.effect(state);
+          SOUND.se(ch.se || "click");
+          enterScene(ch.next, ch.label);
+        };
+        $choices.appendChild(btn);
+      }
+    }
+
+    function startNewGame() {
+      state = initialState();
+      SOUND.setSceneMusic("normal");
+      enterScene("start");
+    }
+
+    function hideTitleScreen() {
+      $titleScreen.classList.add("is-hidden");
+    }
+
+    $startGameBtn.onclick = () => {
+      SOUND.unlockAndStart();
+      SOUND.se("click");
+      hideTitleScreen();
+      startNewGame();
+    };
+
+    $continueGameBtn.onclick = () => {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return;
+      state = { ...initialState(), ...JSON.parse(raw) };
+      currentBgUrl = "";
+      SOUND.unlockAndStart();
+      SOUND.se("click");
+      hideTitleScreen();
+      syncSceneMusic();
+      render();
+      showToast("ロードしました");
+    };
+
+    $bgmBtn.onclick = () => {
+      const on = SOUND.toggleBgm();
+      $bgmBtn.textContent = on ? "BGM: ON" : "BGM: OFF";
+      $bgmBtn.classList.toggle("active", on);
+      if (on) SOUND.se("click");
+    };
+
+    $seBtn.onclick = () => {
+      const on = SOUND.toggleSe();
+      $seBtn.textContent = on ? "SE: ON" : "SE: OFF";
+      $seBtn.classList.toggle("active", on);
+    };
+
+    document.getElementById("saveBtn").onclick = () => {
+      SOUND.unlockAndStart();
+      localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+      $continueGameBtn.hidden = false;
+      SOUND.se("click");
+      showToast("セーブしました");
+    };
+
+    document.getElementById("loadBtn").onclick = () => {
+      SOUND.unlockAndStart();
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return showToast("セーブデータがありません");
+      state = { ...initialState(), ...JSON.parse(raw) };
+      currentBgUrl = "";
+      SOUND.se("click");
+      syncSceneMusic();
+      render();
+      showToast("ロードしました");
+    };
+
+    document.getElementById("resetBtn").onclick = () => {
+      SOUND.unlockAndStart();
+      startNewGame();
+      SOUND.se("click");
+      showToast("リセットしました");
+    };
+
+    applyBackground(SCENES.start.bg);
+    if (localStorage.getItem(SAVE_KEY)) {
+      $continueGameBtn.hidden = false;
+    }
+  </script>
+</body>
+</html>
